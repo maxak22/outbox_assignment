@@ -1,0 +1,14 @@
+# Deploys just the BullMQ worker to a host that doesn't block outbound SMTP
+# (Render's free tier does — see README). Connects to the same Postgres/Redis
+# used by the Render-hosted API via their external connection strings.
+FROM node:20-alpine
+WORKDIR /app
+
+COPY package*.json ./
+COPY prisma ./prisma
+RUN npm install
+
+COPY . .
+RUN npm run build
+
+CMD ["npm", "run", "start:worker"]

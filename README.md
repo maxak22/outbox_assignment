@@ -347,3 +347,48 @@ recorded here for anyone auditing the code:
   `docker-compose.yml` itself has since been run end-to-end (`docker compose
   up`, both services healthy, migrations + seed applied, a real email sent
   and delivered through it) and needed no changes — it just works.
+- **The live deployment's worker runs on a local machine, not in the
+  cloud** — see [Deployment](#7-deployment) for why (every free-tier PaaS
+  tried blocks outbound SMTP) and exactly what that means.
+
+---
+
+## 7. Deployment
+
+Live: frontend on Vercel, API on Render, Postgres + Redis on Render.
+
+### Why the worker isn't also on Render
+
+Render's free web-service tier silently drops outbound SMTP connections
+(both port 587 and 465 to `smtp.ethereal.email` time out — confirmed by
+directly inspecting the BullMQ job in Redis: it's correctly picked up,
+locked, and retried, the connection attempt itself just never completes).
+This is a common anti-abuse policy on free hosting tiers, not a bug in the
+app. Railway and Fly.io were also evaluated as hosts for the worker
+specifically — both require a verified paid account before provisioning
+any compute at all (Railway: expired trial; Fly: card required, then the
+account was flagged for manual "high risk" review) — so neither could be
+confirmed as an actual fix within the scope of this deployment.
+
+**Given that, the worker runs locally** (`backend/run-production-worker.sh`
++ `backend/.env.production-worker`, gitignored — copy `.env.example` and
+point `DATABASE_URL`/`REDIS_URL` at Render's *external* connection strings
+instead of internal ones), connected to the same Render-hosted Postgres and
+Redis the deployed API uses. A home network doesn't hit the same outbound
+block, so this is a fully real, fully working end-to-end path — Vercel →
+Render API → local worker → Ethereal — not a simulation. The trade-off is
+literal: the worker needs someone's machine running `run-production-worker.sh`
+to keep processing the queue.
+
+`backend/Dockerfile.worker` and `backend/fly.toml` are left in the repo,
+already written and ready — if Fly's account review clears, `flyctl deploy`
+from `backend/` finishes the job properly with no further code changes.
+
+### Standing infrastructure note
+
+Because the local worker has no fixed IP, Render's Postgres and Redis
+currently have their IP allow-list set to `0.0.0.0/0` (open to all IPs) so
+the worker can reach them from wherever it's running. Both still require
+the correct password/token to actually connect — this widens the *network*
+surface, not the *auth* surface — but it's a real trade-off worth knowing
+about, not a default anyone should carry into an actual production system.
