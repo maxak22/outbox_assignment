@@ -1,0 +1,40 @@
+# Infra only — Redis (BullMQ broker) and Postgres (system of record).
+# Backend and frontend run locally via `npm run dev` against these.
+services:
+  redis:
+    image: redis:7-alpine
+    container_name: email-scheduler-redis
+    # --appendonly yes: AOF persistence so queued/delayed BullMQ jobs
+    # survive a Redis restart (required for "survives server restarts
+    # without losing or duplicating jobs").
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: email-scheduler-postgres
+    environment:
+      POSTGRES_USER: scheduler
+      POSTGRES_PASSWORD: scheduler
+      POSTGRES_DB: email_scheduler
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U scheduler -d email_scheduler"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+volumes:
+  redis_data:
+  postgres_data:

@@ -1,0 +1,92 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum EmailJobStatus {
+  pending // row written, not yet confirmed enqueued in BullMQ
+  scheduled // enqueued in BullMQ (delayed job), waiting to be processed
+  sent
+  failed
+}
+
+// A single Ethereal (fake SMTP) sender. Seeded once at startup from
+// ETHEREAL_USER / ETHEREAL_PASS. Modeled as a table (not a hardcoded
+// constant) so the schema is ready for multiple real senders later,
+// even though this assignment only wires up one.
+model Sender {
+  id        String   @id @default(uuid())
+  name      String
+  email     String   @unique
+  smtpHost  String   @default("smtp.ethereal.email")
+  smtpPort  Int      @default(587)
+  smtpUser  String
+  smtpPass  String
+  createdAt DateTime @default(now())
+
+  batches Batch[]
+  jobs    EmailJob[]
+}
+
+// One "compose and schedule" submission — a subject/body sent to N recipients
+// under a shared pacing/rate-limit policy.
+model Batch {
+  id                   String   @id @default(uuid())
+  subject              String
+  body                 String
+  createdAt            DateTime @default(now())
+  startTime            DateTime
+  delayBetweenEmailsMs Int
+  hourlyLimit          Int?
+  senderId             String
+  sender               Sender   @relation(fields: [senderId], references: [id])
+
+  jobs EmailJob[]
+
+  @@index([senderId])
+}
+
+// One email to one recipient. This is the unit of idempotency and the
+// unit of BullMQ scheduling — one BullMQ delayed job per row.
+model EmailJob {
+  id             String         @id @default(uuid())
+  batchId        String
+  batch          Batch          @relation(fields: [batchId], references: [id])
+  senderId       String
+  sender         Sender         @relation(fields: [senderId], references: [id])
+  recipientEmail String
+
+  // Position of this job within its batch (0-based). Used to preserve
+  // relative send order when a job gets bumped into the next hour's
+  // rate-limit window.
+  sequence Int
+
+  status      EmailJobStatus @default(pending)
+  scheduledAt DateTime
+  sentAt      DateTime?
+
+  // BullMQ job id backing this row. Nullable to cover the crash window
+  // between "row written" and "enqueue confirmed" — reconciliation on
+  // boot looks for pending rows with a missing/absent BullMQ job.
+  bullJobId String?
+
+  attempts      Int     @default(0)
+  failureReason String?
+
+  // Deterministic key (batchId:recipientEmail) enforced unique at the DB
+  // level so a redelivered/duplicated BullMQ job can never double-send —
+  // the worker upserts/guards on this before dispatching via nodemailer.
+  idempotencyKey String @unique
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([batchId])
+  @@index([senderId])
+  @@index([status])
+  @@index([bullJobId])
+}
