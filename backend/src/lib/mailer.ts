@@ -25,6 +25,14 @@ export function getTransporter(sender: SenderCredentials): Transporter {
       user: sender.smtpUser,
       pass: sender.smtpPass,
     },
+    // nodemailer's own defaults run into multiple minutes before giving up.
+    // On a host that silently drops outbound SMTP (rather than actively
+    // refusing it — some free tiers do this as an anti-abuse measure), that
+    // makes every send look hung instead of cleanly failing. 10s is generous
+    // for reaching an SMTP server that's actually reachable.
+    connectionTimeout: 10_000,
+    greetingTimeout: 10_000,
+    socketTimeout: 10_000,
   });
 
   transporterCache.set(sender.id, transporter);
