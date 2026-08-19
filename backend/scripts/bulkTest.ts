@@ -14,7 +14,10 @@
  *   RECIPIENT_COUNT=1500 HOURLY_LIMIT=100 WATCH_SECONDS=120 npm run bulk-test --workspace backend
  */
 
+import { env } from "../src/config/env.js";
+
 const API_URL = process.env.API_URL ?? "http://localhost:4000";
+const AUTH_HEADERS = { "x-internal-api-key": env.INTERNAL_API_KEY };
 const RECIPIENT_COUNT = Number(process.env.RECIPIENT_COUNT ?? 1200);
 const HOURLY_LIMIT = Number(process.env.HOURLY_LIMIT ?? 50);
 const DELAY_BETWEEN_EMAILS_MS = Number(process.env.DELAY_MS ?? 100);
@@ -38,7 +41,7 @@ async function fetchAllForBatch(path: string, batchId: string): Promise<EmailJob
   const pageSize = 100;
 
   for (;;) {
-    const res = await fetch(`${API_URL}${path}?page=${page}&pageSize=${pageSize}`);
+    const res = await fetch(`${API_URL}${path}?page=${page}&pageSize=${pageSize}`, { headers: AUTH_HEADERS });
     const body = (await res.json()) as { data: EmailJobRow[]; total: number };
     rows.push(...body.data.filter((r) => r.batchId === batchId));
     if (page * pageSize >= body.total) break;
@@ -85,7 +88,7 @@ async function main() {
 
   const res = await fetch(`${API_URL}/api/schedule`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...AUTH_HEADERS },
     body: JSON.stringify({
       subject: "Bulk rate-limit demo",
       body: "This is a load test of the scheduler's hourly rate limiting.",
